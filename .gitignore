@@ -166,3 +166,4 @@ cython_debug/
 web
 
 dbmock
+.idea
