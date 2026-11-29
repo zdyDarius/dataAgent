@@ -8,30 +8,32 @@
 
 ## 当前进度
 
-项目正在按章节迭代，目前公共底座已完成，业务模块尚未接入：
+项目正在按章节迭代，公共底座与身份模块已落地，元数据层正在建设：
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
 | `app/shared` | ✅ 已完成 | 配置、客户端、错误体系、可观测性、契约、数据库基类 |
-| `app/identity` | 🚧 待实现 | 预定义用户与 Doris 查询身份映射 |
-| `app/metadata` | 🚧 待实现 | 元数据目录导入与 ES 语义召回 |
+| `app/identity` | 🚧 基本完成 | 用户模型、PG 仓储、Fernet 凭据加解密、`GET /api/v1/users`；预置数据初始化待补齐 |
+| `app/metadata` | 🚧 进行中 | `meta_config.yaml` 校验、表/字段/指标 ORM 与 PG 仓储；ES 索引与语义召回待实现 |
 | `app/query` | 🚧 待实现 | SQL 受控校验与流式执行 |
 | `app/assistant` | 🚧 待实现 | 会话、Run 与四 Agent 编排 |
 | `app/sandbox` | 🚧 待实现 | Docker 分析沙箱 |
-| `main.py` / `app/runtime.py` | 🚧 待实现 | 应用资源装配与 HTTP 入口 |
+| `main.py` / `app/runtime.py` | ✅ 已完成（当前阶段） | FastAPI 入口、统一异常与日志、资源生命周期、`auth` 库装配 |
 | `web/` | ✅ 可直接使用 | 前端工程（当前为本地目录，未纳入版本库） |
 | `dbmock/` | ✅ 可直接使用 | 45 表电商模拟数仓生成器（当前为本地目录，未纳入版本库） |
 
-> 现阶段运行 `main.py` 会抛出 `NotImplementedError`，后端服务将在后续章节补齐。
+> 后端已可启动，可访问 `/docs` 与 `GET /api/v1/users`；对话、取数等能力将在后续章节接入。`app/identity` 的预置用户与 Doris 凭据初始化脚本仍在完善，数据写入 `auth` 库后用户列表才会有内容。
 
 ---
 
-## 架构概览
+## 架构概览（目标架构）
 
 ```mermaid
 flowchart TD
     U[用户] --> W[Web 前端<br/>React + Vite]
-    W -->|REST + SSE| API[FastAPI 后端]
+    W -->|REST + SSE<br/>X-User-ID| API[FastAPI 后端]
+    API --> ID[Identity<br/>用户与 Doris 凭据]
+    ID --> PG[(PostgreSQL)]
     API --> P[Planner]
     P -->|task| E[Explorer]
     P -->|task| A[Analyst]
@@ -41,11 +43,11 @@ flowchart TD
     E -->|execute_sql 只读| D[(Apache Doris)]
     A --> SB[Docker 分析沙箱]
     R --> SB
-    API --> PG[(PostgreSQL)]
     API --> RD[(Redis)]
     API --> LLM[LLM / Embedding 服务]
 ```
 
+- **Identity**：根据请求头 `X-User-ID` 解析预定义用户，读取并解密其 Doris 查询账号。
 - **Planner**：理解目标、拆解任务、委派专业 Agent 并汇总交付，不直接写或执行 SQL。
 - **Explorer**：检索元数据、确认口径、执行只读 SQL，交付完整 CSV 与结构说明。
 - **Analyst**：统计分析、归因下钻、绘图与自包含 HTML 报告。
@@ -83,12 +85,20 @@ flowchart TD
 │   │   ├── contracts/             # 跨模块共享契约（AgentType 等）
 │   │   ├── database/base.py       # SQLAlchemy 声明基类
 │   │   └── async_runtime.py       # 事件循环与异步运行辅助
-│   ├── identity/                  # 用户身份与 Doris 凭据映射
-│   ├── metadata/                  # 元数据目录与 ES 语义召回
-│   ├── query/                     # SQL 校验与流式执行
-│   ├── assistant/                 # 会话、Run 与 Agent 编排
-│   ├── sandbox/                   # Docker 分析沙箱
-│   └── runtime.py                 # 应用资源装配
+│   ├── dependencies.py            # WebResources 依赖注入
+│   ├── identity/                  # 用户身份与 Doris 查询凭据
+│   │   ├── api/                   # GET /api/v1/users、X-User-ID 依赖
+│   │   ├── models/                # users、doris_query_identities
+│   │   ├── repositories/          # 身份 PG 仓储
+│   │   └── services/              # 身份解析、Fernet 加解密
+│   ├── metadata/                  # 元数据目录
+│   │   ├── config.py              # meta_config.yaml 结构校验
+│   │   ├── models/catalog.py      # 表 / 字段 / 指标 / 关联 ORM
+│   │   └── repositories/postgres.py
+│   ├── query/                     # SQL 校验与流式执行（待实现）
+│   ├── assistant/                 # 会话、Run 与 Agent 编排（待实现）
+│   ├── sandbox/                   # Docker 分析沙箱（待实现）
+│   └── runtime.py                 # 应用资源装配与 lifespan
 ├── conf/
 │   ├── app_config.yaml            # 应用配置（端口、连接、模型等）
 │   ├── meta_config.yaml           # 元数据目录定义（由 Doris DDL 生成，勿手改）
@@ -100,10 +110,12 @@ flowchart TD
 │   ├── analyst/skills/
 │   ├── reviewer/prompt.md
 │   └── title.md                   # 会话标题生成提示词
+├── scripts/
+│   └── init_db.py                 # 数据库初始化脚本（完善中）
 ├── dbmock/                        # 模拟数仓生成器（本地目录）
 ├── web/                           # 前端工程（本地目录）
 ├── tests/                         # 后端测试
-├── main.py                        # 程序入口
+├── main.py                        # FastAPI 入口
 ├── pyproject.toml
 └── uv.lock
 ```
@@ -192,9 +204,26 @@ npm run dev
 VITE_APP_PROXY=http://localhost:7001
 ```
 
-### 6. 后端服务
+### 6. 启动后端
 
-后端入口尚未实现（`main.py` 仍为占位）。当前可先执行静态检查与测试：
+```bash
+uv run main.py
+```
+
+启动后可访问：
+
+- API 文档：<http://localhost:7001/docs>
+- 用户列表：<http://localhost:7001/api/v1/users>
+
+启动时会连接 `auth` 库并自动创建 `users`、`doris_query_identities` 等缺失的表，数据库不可达会直接启动失败。开发时可用热重载：
+
+```bash
+uv run uvicorn main:app --host 0.0.0.0 --port 7001 --reload
+```
+
+> 预置用户与 Doris 查询凭据需要写入 `auth` 库；初始化脚本尚在完善，未写入数据时 `/api/v1/users` 返回空列表。
+
+静态检查与测试：
 
 ```bash
 uv run ruff check .
@@ -214,7 +243,13 @@ uv run pytest
 - **安全**：Doris 查询凭据的加密密钥、沙箱 Docker 宿主。
 - **模型**：`lm_config.models` 声明可用模型，`lm_config.use` 指定默认模型，`agent.specialists` 为各专业 Agent 选择模型（`default` 表示跟随默认模型）。
 
-`conf/meta_config.yaml` 由 Doris DDL 与语义规则生成，描述表角色、字段说明、别名及是否索引取值，**请勿手工编辑**；元数据导入后用于 Elasticsearch 语义召回。
+PostgreSQL 按职责分库：
+
+- `auth`：预定义用户 `users` 与 Doris 查询身份 `doris_query_identities`；
+- `meta`：元数据目录 `table_info`、`column_info`、`metric_info`、`column_metric`；
+- `langgraph`：会话目录与 LangGraph checkpoint（待接入）。
+
+`conf/meta_config.yaml` 由 Doris DDL 与语义规则生成，描述表角色、字段说明、别名及是否索引取值，**请勿手工编辑**；导入后写入 `meta` 库，并用于构建 Elasticsearch 语义索引。
 
 ---
 
@@ -243,6 +278,20 @@ uv run pytest
 - 日志同时输出到控制台与 `logs/YYYY-MM-DD.jsonl`，自动附带请求方法、路径、用户、客户端 IP、链路 ID。
 - 请求结束后恢复上下文，避免异步任务复用导致身份信息串请求。
 
+### 身份选择与查询凭据
+
+- 前端选择预定义用户后，后续请求通过请求头 `X-User-ID` 指定当前用户；缺失或用户不存在时返回 `401`，错误类型为 `user-selection-required`。
+- 用户通过 `doris_role_name` 关联 `doris_query_identities`，其中保存 Doris 查询账号、资源组和 Fernet 加密的密码。
+- 执行查询前由 `DorisCredentialCipher` 解密凭据；明文密码只存在于内存，`ResolvedQueryPrincipal` 的 `repr` 不会输出密码。
+- 角色未配置查询身份或密文无法解密属于服务端配置问题，分别以 500 错误处理。
+
+### 元数据目录
+
+- `MetaConfig` 对 `meta_config.yaml` 做严格校验（`extra="forbid"`），覆盖表、字段、指标、别名、外键引用与取值索引开关。
+- 元数据落在 `meta` 库的四张表中；`MetaPGRepo.replace_catalog()` 在调用方事务内全量替换目录，并按“子表 → 主表”顺序清理，避免外键阻塞。
+- 字段支持循环引用：插入时先置空引用，`flush` 后回填；取值索引通过 `value_index_cursor_value` 记录增量水位。
+- Elasticsearch 索引构建与在线语义召回尚未实现。
+
 ### Agent 协作约束
 
 - 数据库访问只能通过 Explorer 的 `execute_sql`，且仅允许单条 `SELECT` / `WITH`；不执行 DDL、DML、多语句 SQL。
@@ -254,17 +303,17 @@ uv run pytest
 
 前端已按以下后端接口开发（`web/src/config/settings.ts`）：
 
-| 能力 | 路径 |
-| --- | --- |
-| 用户列表 | `GET /api/v1/users` |
-| 创建会话 | `POST /api/v1/chat/create` |
-| 会话列表 / 删除 | `GET /api/v1/chat/ls`、`POST /api/v1/chat/delete` |
-| 会话消息 | `GET /api/v1/chat/ls/{conversationId}` |
-| 附件下载 | `GET /api/v1/chat/attachment/get` |
-| 流式对话 / 恢复 | `POST /api/v1/chat/stream`、`POST /api/v1/chat/{id}/resume` |
-| Run 状态 / 事件 / 停止 | `GET /api/v1/chat/{id}/run`、`GET /api/v1/chat/{id}/events`、`POST /api/v1/chat/{id}/stop` |
+| 能力 | 路径 | 状态 |
+| --- | --- | --- |
+| 用户列表 | `GET /api/v1/users` | ✅ 已实现 |
+| 创建会话 | `POST /api/v1/chat/create` | 🚧 待实现 |
+| 会话列表 / 删除 | `GET /api/v1/chat/ls`、`POST /api/v1/chat/delete` | 🚧 待实现 |
+| 会话消息 | `GET /api/v1/chat/ls/{conversationId}` | 🚧 待实现 |
+| 附件下载 | `GET /api/v1/chat/attachment/get` | 🚧 待实现 |
+| 流式对话 / 恢复 | `POST /api/v1/chat/stream`、`POST /api/v1/chat/{id}/resume` | 🚧 待实现 |
+| Run 状态 / 事件 / 停止 | `GET /api/v1/chat/{id}/run`、`GET /api/v1/chat/{id}/events`、`POST /api/v1/chat/{id}/stop` | 🚧 待实现 |
 
-后端接口将随 `assistant` 模块实现。
+除用户列表外，业务接口将随 `identity` / `metadata` / `assistant` 模块逐步接入；需要识别当前用户的接口统一读取 `X-User-ID`。
 
 ---
 
@@ -272,6 +321,8 @@ uv run pytest
 
 | 范围 | 命令 | 说明 |
 | --- | --- | --- |
+| 后端 | `uv run main.py` | 启动 HTTP 服务（默认 7001） |
+| 后端 | `uv run uvicorn main:app --reload --port 7001` | 开发模式热重载 |
 | 后端 | `uv run ruff check .` | 代码检查 |
 | 后端 | `uv run ruff format --check .` | 格式检查 |
 | 后端 | `uv run pyright` | 类型检查 |
