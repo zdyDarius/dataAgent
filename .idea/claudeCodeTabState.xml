@@ -8,14 +8,14 @@
             <TabSessionState>
               <option name="projectPath" value="$PROJECT_DIR$" />
               <option name="provider" value="claude" />
-              <option name="sessionId" value="ab25ff2e-026d-40ca-af38-e12769c893a2" />
+              <option name="sessionId" value="21faf955-d0e8-4760-b74e-519894de480c" />
               <option name="cwd" value="$PROJECT_DIR$" />
               <option name="model" value="claude-opus-5-5[1m]" />
               <option name="permissionMode" value="bypassPermissions" />
               <option name="claudeSupplierId" value="__local_settings_json__" />
               <option name="codexSupplierId" value="__codex_cli_login__" />
               <option name="ompApprovalMode" value="" />
-              <option name="reviewTargetId" value="2a20bd97-67c5-4fae-9238-9fd995c03e83" />
+              <option name="reviewTargetId" value="20b67d5d-aec2-459f-9ea0-fbe08e87eae9" />
             </TabSessionState>
           </value>
         </entry>
