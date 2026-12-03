@@ -2,6 +2,7 @@
 """语义索引的数据模型：索引文档、检索命中项、召回请求与响应。"""
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -146,3 +147,27 @@ class SemanticResourceRecallResponse(BaseModel):
     failures: list[SemanticRecallFailure]  # 失败通道清单（partial 时非空）
     warnings: list[str]  # 警告（如 "向量服务不可用，已降级为纯全文检索"）
     truncated: bool  # True=达到上限，还有更多结果没返回
+
+class InclusionReason(StrEnum):
+    """
+    字段进入召回上下文的六种引入原因（inclusion_reasons）
+    用 StrEnum：成员可直接当字符串用，响应 JSON、给 Agent 的文本都不变；
+    好处是调用点写错名字直接类型报错，而不是静默产出一个错误原因
+    """
+    # 检索直接命中字段（全文或向量都算）：用户要找的维度列——占 30 个名额
+    DIRECT_MATCH = "direct_match"
+    # 命中指标的 relevant_columns 指向的字段：指标口径需要——占 30 个名额
+    METRIC_DEPENDENCY = "metric_dependency"
+    # 命中取值所属的字段：值是主角、字段是它的出处——不占名额
+    VALUE_OWNER = "value_owner"
+    # 参与表上带 reference 的列：写 JOIN 的连接键——不占名额
+    FOREIGN_KEY = "foreign_key"
+    # 外键指向的对端列：被连接维表的键——不占名额
+    REFERENCE_TARGET = "reference_target"
+    # 参与表的主键列：去重与聚合的粒度——不占名额
+    PRIMARY_KEY = "primary_key"
+
+    @property
+    def counts_toward_limit(self) -> bool:
+        """30 个名额只数"用户要的"两类；其余补多少条都不挤掉命中字段"""
+        return self in (InclusionReason.DIRECT_MATCH, InclusionReason.METRIC_DEPENDENCY)

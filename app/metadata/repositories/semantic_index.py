@@ -35,8 +35,7 @@ class SemanticIndexRepo[ItemT: MetaBase, KeyT](ABC):
     能力：重建索引、批量写入、全文BM25检索、向量knn检索、结果解析
     """
 
-    _index_name: ClassVar[
-        str]  # 索引名称，子类赋值 ClassVar 标记：这个变量属于类本身，不属于实例对象。 ColumnIndexRepo → _index_name = "data-agent-column"  MetricIndexRepo → _index_name = "data-agent-metric"
+    _index_name: ClassVar[str]  # 索引名称，子类赋值 ClassVar 标记：这个变量属于类本身，不属于实例对象。 ColumnIndexRepo → _index_name = "data-agent-column"  MetricIndexRepo → _index_name = "data-agent-metric"
     _payload_type: type[ItemT]  # payload对应的pydantic模型类型，用来反序列化
 
     # ES索引映射定义
