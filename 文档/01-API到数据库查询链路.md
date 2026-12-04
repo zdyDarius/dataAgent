@@ -101,6 +101,7 @@ _register_routes(app)                   # 4. 挂路由
 async with AsyncExitStack() as stack:
     resources = _create_resources(stack)
     await resources.auth.init_tables()
+    await resources.meta.init_tables()
     app.state.resources = resources
     try:
         yield
@@ -108,13 +109,17 @@ async with AsyncExitStack() as stack:
         del app.state.resources
 ```
 
-1. **`_create_resources(stack)`**（`runtime.py:23`）
-   - `PostgresClientManager(cfg.auth_postgresql, AuthBase)`：创建 **整个进程共用一个** 的异步连接池（engine）和 session 工厂。
-   - `stack.push_async_callback(auth.close)`：把“关闭连接池”登记到退出栈，**先登记、后使用**，即使后面初始化失败也能正确释放。
+1. **`_create_resources(stack)`**（`runtime.py`）
+   - `PostgresClientManager(cfg.auth_postgresql, AuthBase)`：身份库连接池。
+   - `PostgresClientManager(cfg.meta_postgresql, MetaBase)`：元数据库连接池。
+   - `EmbeddingClient(cfg.embedding)`：向量模型客户端。
+   - `create_elasticsearch_client(cfg.elasticsearch)`：ES 异步客户端。
+   - `SemanticRecallHandler(meta, embedding, es)`：语义召回处理器，只持有三个客户端引用，不持有会话。
+   - 每个资源创建后立即 `stack.push_async_callback(close)`，退出时按登记逆序关闭。
 2. **`init_tables()`**（`postgres_client_manager.py:50`）
-   - 执行 `AuthBase.metadata.create_all`：表不存在就建，存在就跳过。
+   - 执行 `AuthBase.metadata.create_all` / `MetaBase.metadata.create_all`：表不存在就建，存在就跳过。
    - 数据库不可达会在这里抛异常 → **应用启动失败**。这是有意为之：依赖不可用时不要带病启动。
-   - 注意：`create_all` 只认识 **已经被 import 过的 ORM 类**。当前 `main.py → identity router → dependencies → repository → models` 的导入链把 `User`、`DorisQueryIdentity` 都加载了，所以两张表都能建出来；如果单独写脚本只 import `AuthBase`，会漏表。
+   - 注意：`create_all` 只认识 **已经被 import 过的 ORM 类**。身份路由的导入链负责 `User` / `DorisQueryIdentity`；`runtime.py → recall_handler → providers → MetaPGRepo` 的导入链负责加载 `catalog.py` 的四张表。
 3. **挂到 `app.state.resources`**：请求处理阶段再取。
 4. **退出时 `del`**：防止同一进程内多个 app 实例复用到旧资源。
 
@@ -495,11 +500,22 @@ async with session.begin():          # 调用方开启事务
 
 ## 6. 第二条链路：元数据从 Doris 导入 PostgreSQL（离线批处理）
 
-这条链路**不是 HTTP 接口**，而是当前正在开发的元数据建设主线。入口是一个自检脚本：
+这条链路**不是 HTTP 接口**，而是元数据建设主线。正式入口：
+
+```bash
+uv run python -m scripts.import_metadata --full --config conf/meta_config.yaml
+uv run python -m scripts.import_metadata --incremental
+```
+
+自检脚本：
 
 ```bash
 uv run python -m app.metadata.check_metadata_source
+uv run python -m app.metadata.check_metadata_index
+uv run python -m app.metadata.check_metadata_recall
 ```
+
+> 新服务 `MetaIndexService` 使用 `_build_metadata()`；下文出现的 `_build_catalog()` 是旧自检脚本 `check_metadata_source` 的路径。
 
 ### 6.1 总流程
 
@@ -681,7 +697,7 @@ sequenceDiagram
 
 2. **`DorisCredentialCipher` 没有在 `runtime.py` 中创建**
 
-   `cfg.doris_credentials.encryption_key` 已配置，但 `WebResources` 只有 `auth`，没有 cipher、没有 Doris 查询连接池注册表。
+   `cfg.doris_credentials.encryption_key` 已配置；`WebResources` 现在有 `auth` / `meta` / `embedding` / `es` / `recall`，但仍没有 cipher、没有 Doris 查询连接池注册表。
 
 3. **`DorisQueryClientRegistry` 没有持有者**
 
@@ -751,6 +767,11 @@ sequenceDiagram
 | 元数据 PG 仓储 | `app/metadata/repositories/postgres.py` | `MetaPGRepo.replace_catalog()` / `list_*()` |
 | Doris 读取仓储 | `app/metadata/repositories/source_doris.py` | `SourceDorisRepo` |
 | 元数据导入自检 | `app/metadata/check_metadata_source.py` | `_build_catalog()` / `main()` |
+| 元数据索引同步 | `app/metadata/services/index.py` | `MetaIndexService.import_full()` / `import_incremental_values()` |
+| 元数据导入脚本 | `scripts/import_metadata.py`、`app/metadata/runtime.py` | `--full` / `--incremental` + Redis 锁 |
+| 语义召回服务 | `app/metadata/services/search.py` | `SemanticResourceRecallService.recall()` |
+| 召回 handler/provider | `app/metadata/services/recall_handler.py`、`app/metadata/providers.py` | `SemanticRecallHandler` / `build_semantic_resource_recall_service()` |
+| 召回/索引自检 | `app/metadata/check_metadata_index.py`、`check_metadata_recall.py` | 局部索引 / 召回自检 |
 | Doris 连接池/角色注册表 | `app/shared/clients/doris_client_manager.py` | `DorisClientManager` / `DorisQueryClientRegistry` |
 
 ---
@@ -770,8 +791,14 @@ curl -s -H 'X-User-ID: 1' http://localhost:7001/api/v1/chat/ls
 # 缺少/非法 X-User-ID 的校验行为（未来接口上验证）
 curl -s -H 'X-User-ID: 0' http://localhost:7001/api/v1/users
 
-# 元数据导入自检
+# 元数据正式导入（带 Redis 互斥锁）
+uv run python -m scripts.import_metadata --full --config conf/meta_config.yaml
+uv run python -m scripts.import_metadata --incremental
+
+# 元数据自检
 uv run python -m app.metadata.check_metadata_source
+uv run python -m app.metadata.check_metadata_index
+uv run python -m app.metadata.check_metadata_recall
 
 # 质量检查
 uv run ruff check .

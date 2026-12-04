@@ -46,6 +46,29 @@ def build_meta_index_service(
     )
 
 
+async def load_semantic_catalog(
+    postgres: PostgresClientManager,
+) -> SemanticCatalog:
+    """读一次完整目录，摊成按名字检索的内存索引结构。"""
+    # 被谁调：下面的 build_semantic_resource_recall_service（每次召回调一次），
+    #         以及 scripts/recall_debug.py（调试时要先拿到目录才能逐路打 ES）
+    # 参数：postgres: PostgresClientManager —— 元数据库客户端管理器，来自 WebResources.meta
+    # 返回：SemanticCatalog —— tables 按表名、columns 按 (表,字段)、metrics 按指标名
+    # 怎么做：开短会话读三张表 → async with 退出即归还连接 → 内存里摊成三个 dict
+    # 例：45 张表 + 958 个字段 + 114 个指标 = 1117 行 → 三个 dict 共 1117 个 key
+    async with postgres.session() as session:
+        repo = MetaPGRepo(session)
+        tables = await repo.list_table_infos()
+        columns = await repo.list_column_infos()
+        metrics = await repo.list_metric_infos()
+    # 三个字典是检索用的索引结构：表按名查、字段按 (表, 字段) 查、指标按名查
+    return SemanticCatalog(
+        tables={item.name: item for item in tables},
+        columns={(item.t_name, item.name): item for item in columns},
+        metrics={item.name: item for item in metrics},
+    )
+
+
 async def build_semantic_resource_recall_service(
     postgres: PostgresClientManager,
     es_client: AsyncElasticsearch,
@@ -72,20 +95,11 @@ async def build_semantic_resource_recall_service(
     # 目录一次性全读进内存：检索阶段要做白名单校验、补外键和主键，反复回库比一次读完慢得多
     # 关键：session 在 return 之前就退出了，async with 结束即归还连接；
     # 后面的 recall() 只碰 ES 和嵌入服务，不会占着 PG 连接等网络 IO
-    async with postgres.session() as session:
-        repo = MetaPGRepo(session)
-        tables = await repo.list_table_infos()
-        columns = await repo.list_column_infos()
-        metrics = await repo.list_metric_infos()
+    catalog = await load_semantic_catalog(postgres)
     return SemanticResourceRecallService(
         embedding_client=embedding_client,
         column_repo=ColumnESRepo(es_client),
         metric_repo=MetricESRepo(es_client),
         value_repo=ValueESRepo(es_client),
-        # 三个字典是检索用的索引结构：表按名查、字段按 (表, 字段) 查、指标按名查
-        catalog=SemanticCatalog(
-            tables={item.name: item for item in tables},
-            columns={(item.t_name, item.name): item for item in columns},
-            metrics={item.name: item for item in metrics},
-        ),
+        catalog=catalog,
     )
