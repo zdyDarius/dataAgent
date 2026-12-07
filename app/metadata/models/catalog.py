@@ -160,7 +160,7 @@ class ColumnInfo(MetaBase):
     )
     alias: Mapped[list[str]] = mapped_column(JSON, nullable=False, comment="字段别名，同义词，例如sale_amount别名：下单金额、GMV金额")
     # 取值索引开关，字段级：只对"用户会把值直接说出口"的字段打开
-    # True：同步该字段的 distinct 取值进 data-agent-value，"朝阳"才有机会落到 region_name 上
+    # True：同步该字段的 distinct 取值进 data-agents-value，"朝阳"才有机会落到 region_name 上
     # False：取值索引里一条它的文档都没有，只能靠名称/描述/别名在字段索引里被搜到
     index_values: Mapped[bool] = mapped_column(
         Boolean,

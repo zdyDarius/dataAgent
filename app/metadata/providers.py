@@ -33,8 +33,8 @@ def build_meta_index_service(
     # 返回：MetaIndexService —— import_full / import_incremental_values 都靠它干活；
     #       本函数只做装配，不含导入逻辑
     # 怎么做：三个 ES 仓储各 new 一个、传同一个 es_client，其余依赖原样塞进服务
-    # 例：一次装配 6 个依赖，其中 3 个仓储只差一个索引名（data-agent-column /
-    #     data-agent-metric / data-agent-value），底下的连接池是同一个
+    # 例：一次装配 6 个依赖，其中 3 个仓储只差一个索引名（data-agents-column /
+    #     data-agents-metric / data-agents-value），底下的连接池是同一个
     # 三个 ES 仓储共用一个客户端：它们只是索引名不同，连接池没必要复制三份
     return MetaIndexService(
         meta_repo=meta_repo,

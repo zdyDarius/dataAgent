@@ -1,6 +1,6 @@
 # 文件：app/metadata/repositories/value_index.py
 """字段取值索引访问。
-取值索引（data-agent-value）和字段/指标索引分开，不使用向量，只做文本倒排检索，用来匹配枚举值。
+取值索引（data-agents-value）和字段/指标索引分开，不使用向量，只做文本倒排检索，用来匹配枚举值。
 """
 
 import json
@@ -30,11 +30,11 @@ def _value_document_id(value_info: ValueInfo) -> str:
 
 class ValueESRepo:
     """字段取值索引存储。
-    专门维护 data-agent-value 取值索引，只做BM25文本检索，不带embedding向量，和SemanticIndexRepo分开。
+    专门维护 data-agents-value 取值索引，只做BM25文本检索，不带embedding向量，和SemanticIndexRepo分开。
     """
 
     # 固定ES索引名称
-    _index_name = "data-agent-value"
+    _index_name = "data-agents-value"
     # 索引mapping配置，ClassVar代表这是类级别静态变量，不属于实例
     _index_mappings: ClassVar[dict[str, Any]] = {
         "dynamic": False,   # 关闭动态映射，未知字段不会自动加入索引，防止mapping膨胀、脏字段
@@ -91,7 +91,7 @@ class ValueESRepo:
             operations = []  # 存放bulk指令数组，格式：操作行、数据行交替
             """
             # 操作行（动作描述）
-            {"index": {"_index": "data-agent-value", "_id": "固定uuid5的id"}}
+            {"index": {"_index": "data-agents-value", "_id": "固定uuid5的id"}}
             # 数据行（文档内容，存入_source）
             {"value":"朝阳区","t_name":"ods_order","c_name":"region","resource_key":"ods_order#region"}
             """

@@ -30,12 +30,12 @@ _EXACT_TEXT_BOOSTS: dict[SemanticTextType, float] = {
 class SemanticIndexRepo[ItemT: MetaBase, KeyT](ABC):
     """
     抽象仓储基类：字段索引、指标索引共用这套ES读写逻辑
-    取值索引data-agent-value结构不一样，不继承这个类
+    取值索引data-agents-value结构不一样，不继承这个类
     子类只需要实现：指定索引名、payload实体类型、实现资源过滤方法
     能力：重建索引、批量写入、全文BM25检索、向量knn检索、结果解析
     """
 
-    _index_name: ClassVar[str]  # 索引名称，子类赋值 ClassVar 标记：这个变量属于类本身，不属于实例对象。 ColumnIndexRepo → _index_name = "data-agent-column"  MetricIndexRepo → _index_name = "data-agent-metric"
+    _index_name: ClassVar[str]  # 索引名称，子类赋值 ClassVar 标记：这个变量属于类本身，不属于实例对象。 ColumnIndexRepo → _index_name = "data-agents-column"  MetricIndexRepo → _index_name = "data-agents-metric"
     _payload_type: type[ItemT]  # payload对应的pydantic模型类型，用来反序列化
 
     # ES索引映射定义
@@ -160,7 +160,7 @@ class SemanticIndexRepo[ItemT: MetaBase, KeyT](ABC):
             # 每一条bulk操作，对应这里一个对象，key就是动作名 index / delete / update
             {
               "index": {
-                "_index": "data-agent-column",
+                "_index": "data-agents-column",
                 "_id": "xxxx-uuid",
                 "_version": 1,
                 "result": "created",  # created / updated / noop
@@ -174,7 +174,7 @@ class SemanticIndexRepo[ItemT: MetaBase, KeyT](ABC):
             },
             {
               "index": {
-                "_index": "data-agent-column",
+                "_index": "data-agents-column",
                 "_id": "yyyy-uuid",
                 "status": 200,
                 "result": "updated"
@@ -257,8 +257,8 @@ class SemanticIndexRepo[ItemT: MetaBase, KeyT](ABC):
         5. 调用ES search，拿到结果后交给_parse_hits反序列化
         """
         # 白名单是空集合，直接返回空，不查ES，减少无效请求
-        # 字段索引（data-agent-column）里的 resource_key 是数组：["dim_date", "date_key"]
-        # 指标索引（data-agent-metric）里的 resource_key 是字符串：页面浏览量
+        # 字段索引（data-agents-column）里的 resource_key 是数组：["dim_date", "date_key"]
+        # 指标索引（data-agents-metric）里的 resource_key 是字符串：页面浏览量
         # catalog_keys 就是一堆 resource_key 的集合，也就是权限白名单。
         if catalog_keys is not None and not catalog_keys:
             return []
@@ -405,7 +405,7 @@ class SemanticIndexRepo[ItemT: MetaBase, KeyT](ABC):
                 "hits": [                 # 数组，就是我们循环遍历的 search_hits
                   {
                     "_id": "eaafb075-cc79-5701-aaca-3289f2b3040c", # 文档id
-                    "_index": "data-agent-column",
+                    "_index": "data-agents-column",
                     "_score": 0.87,        # 打分；knn向量检索、bm25全文检索都在这里
                     "_source": {           # 我们写入文档的原始内容
                       "resource_key": "dim_date#date_key",

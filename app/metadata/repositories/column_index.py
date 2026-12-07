@@ -10,7 +10,7 @@ from app.metadata.repositories.semantic_index import SemanticIndexRepo
 class ColumnESRepo(SemanticIndexRepo[ColumnInfo, ColumnKey]):
     """字段全文与向量索引存储。"""
 
-    _index_name = "data-agent-column"
+    _index_name = "data-agents-column"
     _payload_type = ColumnInfo
 
     @staticmethod

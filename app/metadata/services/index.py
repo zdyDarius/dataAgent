@@ -469,7 +469,7 @@ class MetaIndexService:
                         #   payload    = {"name": "date_key", "description": "日期键，格式为 YYYYMMDD。", ...}
                     )
                 )
-        # 958 个字段走完，返回 2163 条文档，交给 write_documents 批量写进 data-agent-column
+        # 958 个字段走完，返回 2163 条文档，交给 write_documents 批量写进 data-agents-column
         return documents
 
     async def _sync_column_values(

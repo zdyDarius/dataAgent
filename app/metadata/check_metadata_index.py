@@ -71,7 +71,7 @@ async def main() -> None:
                 )
                 await service._sync_column_values(list(VALUE_COLUMNS), mode="full")
 
-        for index_name in ("data-agent-column", "data-agent-metric", "data-agent-value"):
+        for index_name in ("data-agents-column", "data-agents-metric", "data-agents-value"):
             count = await es.count(index=index_name)
             print(f"  {index_name}: {count.body['count']} 条")
 
