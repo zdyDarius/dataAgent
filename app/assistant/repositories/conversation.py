@@ -52,7 +52,7 @@ class ConversationPGRepo:
             update_at=now,
         )
         self.session.add(conv)
-        self.session.flush()
+        await self.session.flush()
         return conv
 
     async def get(
@@ -74,7 +74,7 @@ class ConversationPGRepo:
             Conversation.user_id == user_id,
             Conversation.id == conversation_id
         )
-        if include_deleting:
+        if not include_deleting:
             stmt = stmt.where(Conversation.deletion_requested_at.is_(None))
         return  await self.session.scalar(stmt)
 
