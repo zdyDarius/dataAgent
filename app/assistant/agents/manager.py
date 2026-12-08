@@ -22,8 +22,8 @@ from app.assistant.agents.filesystem import (
     agent_skills_mount_path,
     build_agent_filesystem,
 )
-from app.assistant.agents.middleware.message_context import MessageContextMiddleware
-from app.assistant.agents.middleware.task_activity import TaskActivityMiddleware
+from app.assistant.middleware.message_context import MessageContextMiddleware
+from app.assistant.middleware.task_activity import TaskActivityMiddleware
 from app.assistant.agents.model_factory import create_configured_model
 from app.assistant.agents.resources import ASSISTANT_RESOURCES_DIR, SYSTEM_PROMPTS
 from app.assistant.agents.tools.execute_sql import create_execute_sql_tool
