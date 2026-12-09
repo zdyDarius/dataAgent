@@ -1,4 +1,4 @@
-port: 7001 # 后端 HTTP 服务监听端口。
+port: 7002 # 后端 HTTP 服务监听端口（前端开发服务器占用 7001）。
 
 cors_origins: [] # 允许跨域访问后端的前端 Origin 列表。
 
@@ -55,7 +55,7 @@ metadata: # 元数据全量和增量导入共用的 Redis 租约锁。
   redis_url: redis://175.27.169.116:6379/4 # 同一元数据目录的所有导入进程必须使用相同地址；密码由 REDIS_PASSWORD 注入。
 
 sandbox: # 分析沙箱归属租约、短锁与 Docker 宿主，可由 .env 覆盖。
-  redis_url: ${oc.env:SANDBOX_REDIS_URL,redis://:${oc.env:REDIS_PASSWORD}@127.0.0.1:6379/2} # 默认走本机 Redis；覆盖时请在 URL 中带上密码。
+  redis_url: ${oc.env:SANDBOX_REDIS_URL,redis://:127.0.0.1:6379/2} # 默认走本机 Redis；覆盖时请在 URL 中带上密码。
   # 留空连接本机 Docker；远程 Docker 可写 ssh://root@host 或 tcp://host:2375。
   docker_host: ${oc.env:SANDBOX_DOCKER_HOST,""}
 

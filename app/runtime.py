@@ -6,99 +6,172 @@ from dataclasses import dataclass
 
 from elasticsearch import AsyncElasticsearch
 from fastapi import FastAPI
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from loguru import logger
+from psycopg import AsyncConnection
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import DictRow, dict_row
+from psycopg_pool import AsyncConnectionPool
 
+from app.assistant.agents.manager import AgentManager
+from app.assistant.repositories.conversation import conversation_repository
+from app.assistant.services.conversation import ConversationLifecycleService
+from app.assistant.services.run import ConversationRunService
+from app.assistant.services.tasks import ConversationTasks
 from app.metadata.services.recall_handler import SemanticRecallHandler
-from app.shared.clients.elasticsearch_client import create_elasticsearch_client
+from app.query.services.execution_handler import QueryExecutionHandler
+from app.sandbox import DockerSandboxManager
+from app.shared.clients.doris_client_manager import (
+    DorisQueryClientRegistry,
+)
 from app.shared.clients.embedding_client_manager import EmbeddingClient
 from app.shared.clients.postgres_client_manager import PostgresClientManager
 from app.shared.config.app_config import cfg
-from app.shared.database.base import AuthBase, MetaBase
+from app.shared.database.base import AssistantBase, AuthBase, MetaBase
 
 
 @dataclass(frozen=True, slots=True)
 class WebResources:
-    """仅供启动入口和 HTTP 依赖组装使用，不传入业务服务。"""
-    # 被谁调：_create_resources 构造后挂到 app.state.resources；
-    #         HTTP 依赖层（app/dependencies.py）从那里按字段取用，业务服务不直接收它
-    # 字段：
-    #   auth: PostgresClientManager —— 身份库客户端，init_tables 建业务自己的表
-    #   meta: PostgresClientManager —— 元数据库客户端，providers 读目录、召回处理器用
-    #   embedding: EmbeddingClient —— 向量模型客户端
-    #   es: AsyncElasticsearch —— ES 客户端，元数据三类索引的检索入口
-    #   recall: SemanticRecallHandler —— 语义召回处理器，只持有 meta/embedding/es 三个引用
-    # 字段只是声明，值在 _create_resources 里 WebResources(...) 传入
+    """14 项进程级资源；只给启动入口与 HTTP 依赖用，不传进业务服务。"""
+
     auth: PostgresClientManager
-    # 03_04 新增四项：元数据库、嵌入模型客户端、ES 客户端、语义召回处理器
     meta: PostgresClientManager
+    assistant: PostgresClientManager
+    query_clients: DorisQueryClientRegistry
     embedding: EmbeddingClient
     es: AsyncElasticsearch
+    checkpoint_pool: AsyncConnectionPool[AsyncConnection[DictRow]]
+    checkpointer: AsyncPostgresSaver
+    sandbox: DockerSandboxManager
+    agents: AgentManager
+    runs: ConversationRunService
+    conversations: ConversationLifecycleService
     recall: SemanticRecallHandler
+    tasks: ConversationTasks
 
 
 def _create_resources(stack: AsyncExitStack) -> WebResources:
-    """构造资源后立即注册清理，联网初始化由 lifespan 执行。"""
-    # 被谁调：lifespan 启动分支里调一次（每次应用 lifespan 创建独立实例，
-    #         不与其他应用实例共享资源）；往下游它 new 出的 SemanticRecallHandler
-    #         被 recall_handler.search → providers 用
-    # 参数：
-    #   stack: AsyncExitStack —— lifespan 开的退出栈，关闭回调登记在它上面，
-    #           栈退出时按登记逆序执行
-    # 返回：WebResources —— 五个字段的资源包，lifespan 拿去 init_tables 并挂到 app.state
-    # 怎么做：
-    # 1. 逐个 new 四个外部资源（两个 PG、一个嵌入、一个 ES）
-    # 2. 每 new 完立刻 push_async_callback(close)，退出时逆序关闭
-    # 3. 最后 new 召回处理器（它只持有前三个，没有自己的连接）
-    # 4. 打包成 WebResources 返回
-    # 例：退出时的关闭顺序是 es → embedding → meta → auth（后登记的先进栈）
-    #     顺序反过来（auth 先关）也不会错，但逆序能让"依赖别人的先关"
+    """建 14 项资源，每建一个当场登记关闭，最后打包返回。
+
+    参数：stack 是 lifespan 开的 AsyncExitStack，每建一个资源 push 一个 close
+    返回：WebResources，14 项资源打包（11 项有 close，见 6.1 表）
+    步骤：
+      1. auth / meta / assistant 三个 PG 管理器，各 push close
+      2. Doris 注册表 → embedding → ES，各 push close
+      3. checkpoint_pool（open=False）→ 包成 checkpointer
+      4. sandbox → recall → agents → runs → conversations → tasks，各 push close
+      5. 打包成 WebResources 返回
+    """
     auth = PostgresClientManager(cfg.auth_postgresql, AuthBase)
-    # 把关闭动作登记到栈上，退出时按登记逆序执行，不用手写嵌套 finally
+    # 建一个登记一个：栈退出时后进先出，中途失败也不漏连接
     stack.push_async_callback(auth.close)
-    # 元数据库用的是另一个 Base：它有一套自己的目录表，和身份库的表互不相干
     meta = PostgresClientManager(cfg.meta_postgresql, MetaBase)
     stack.push_async_callback(meta.close)
+    assistant = PostgresClientManager(cfg.langgraph_postgresql, AssistantBase)
+    stack.push_async_callback(assistant.close)
+    query_clients = DorisQueryClientRegistry(cfg.doris)
+    stack.push_async_callback(query_clients.close)
     embedding = EmbeddingClient(cfg.embedding)
     stack.push_async_callback(embedding.close)
-    # ES 客户端不需要 await 建连，构造即用；关闭才需要 await
-    # es = AsyncElasticsearch(
-    #     hosts=[f"http://{cfg.elasticsearch.host}:{cfg.elasticsearch.port}"]
-    # )
-    es = create_elasticsearch_client(cfg.elasticsearch)
+    es = AsyncElasticsearch(
+        hosts=[f"http://{cfg.elasticsearch.host}:{cfg.elasticsearch.port}"]
+    )
     stack.push_async_callback(es.close)
-    # 召回处理器只持有三个客户端，没有自己的连接，因此不需要额外的关闭回调
+
+    db = cfg.langgraph_postgresql
+    conninfo = make_conninfo(
+        host=db.host,
+        port=db.port,
+        user=db.user,
+        password=db.password.get_secret_value(),
+        dbname=db.database,
+    )
+    checkpoint_pool = AsyncConnectionPool[AsyncConnection[DictRow]](
+        conninfo=conninfo,        # 连 LangGraph 库，checkpoint 表在这个库
+        min_size=1,               # 开池先建 1 条，空闲时也只留这 1 条
+        max_size=20,              # 上限 20 条，到顶后借连接排队不再新建
+        open=False,               # 构造时不联网，开池留给 lifespan
+        # autocommit + prepare_threshold=0 是 checkpointer 的硬要求：它自己管事务，
+        # 又在同一条连接上反复执行同名语句，服务端预处理会缓存错类型
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+    )
+    stack.push_async_callback(checkpoint_pool.close)
+    # checkpointer 不单独关：它复用这个池，池关了它就没了
+    checkpointer = AsyncPostgresSaver(checkpoint_pool)
+
+    sandbox = DockerSandboxManager()
+    stack.push_async_callback(sandbox.close)
+    # recall 只借用 meta / embedding / es，自己不持有连接，不登记
     recall = SemanticRecallHandler(meta, embedding, es)
-    return WebResources(auth=auth, meta=meta, embedding=embedding, es=es, recall=recall)
+    agents = AgentManager(
+        checkpointer,
+        sandbox,
+        recall,
+        QueryExecutionHandler(sandbox, auth, query_clients),
+    )
+    stack.push_async_callback(agents.close)
+    runs = ConversationRunService(agents, sandbox)
+    stack.push_async_callback(runs.close)
+    # 传 lambda 工厂而非仓库实例：每次删除各开短事务，长活实例不能攥 session
+    conversations = ConversationLifecycleService(
+        lambda: conversation_repository(assistant),
+        agents,
+        sandbox,
+        runs,
+    )
+    tasks = ConversationTasks(assistant, conversations)
+    stack.push_async_callback(tasks.close)
+
+    return WebResources(
+        auth=auth,
+        meta=meta,
+        assistant=assistant,
+        query_clients=query_clients,
+        embedding=embedding,
+        es=es,
+        checkpoint_pool=checkpoint_pool,
+        checkpointer=checkpointer,
+        sandbox=sandbox,
+        agents=agents,
+        runs=runs,
+        conversations=conversations,
+        recall=recall,
+        tasks=tasks,
+    )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """启动时创建资源，失败及退出时逆序清理，避免应用实例之间共享连接。"""
-    # 被谁调：FastAPI(lifespan=lifespan) 注册（见 13 篇 main.py 的 _create_app），
-    #         uvicorn 启动时进一次、退出/崩溃时出一次，每个应用实例各一次；
-    #         往下游它调 _create_resources，资源包被 HTTP 依赖层消费
-    # 参数：
-    #   app: FastAPI —— FastAPI 传入的应用实例，本方法往它的 state 上挂 resources
-    # 返回：asynccontextmanager 包装的异步生成器；yield 前是启动逻辑，
-    #       yield 后（finally）是退出清理
-    # 怎么做：
-    # 1. 开 AsyncExitStack，建资源并登记关闭回调
-    # 2. 两套库各跑一次 init_tables（建表，已存在则跳过）
-    # 3. 挂到 app.state.resources，HTTP 依赖从这里取
-    # 4. yield 交出自控制权；finally 里摘掉，防止实例间复用
-    # 例：启动日志两行 —— "开始初始化应用资源" → "应用资源初始化完成"
-    #     init_tables 幂等，第二次启动不会报"table already exists"
+    """启动按依赖顺序初始化，退出逆序清理；每个应用实例一份资源。
+
+    参数：app 是 main.py 传进来的 FastAPI 实例，资源挂到 app.state.resources
+    返回：异步上下文管理器；yield 前是启动段，yield 期间服务请求，
+          finally（含启动失败）走栈的逆序关闭
+    步骤：
+      1. 开 AsyncExitStack，_create_resources 建资源并登记关闭
+      2. checkpoint_pool.open(wait=True)：checkpointer.setup 要用已开的池
+      3. checkpointer.setup() → sandbox.init() → agents.init()
+      4. 三个 PG 库 init_tables()
+      5. tasks.start() 最后：它一启动就同时访问库和沙箱
+      6. 挂 app.state → yield → finally 先删引用，退回栈时逆序关闭
+    """
     async with AsyncExitStack() as stack:
         resources = _create_resources(stack)
         logger.info("开始初始化应用资源")
-        # 按模型定义建表，表已存在则跳过
-        await resources.auth.init_tables()
-        await resources.meta.init_tables()
+        # wait=True：真建好最小连接数才返回，下一行 setup 立刻要用
+        await resources.checkpoint_pool.open(wait=True)
+        await resources.checkpointer.setup()
+        # 沙箱先起：agents.init 要读它的挂载配置、挂它的工具
+        await resources.sandbox.init()
+        await resources.agents.init()
+        for postgres in (resources.auth, resources.meta, resources.assistant):
+            await postgres.init_tables()
         logger.info("应用资源初始化完成")
-        # 挂到 app.state，供 app/dependencies.py 取出
+        # tasks 最后：start 立刻扫待删除会话，同时打库和沙箱
+        resources.tasks.start()
         app.state.resources = resources
         try:
             yield
         finally:
-            # 退出时摘掉，避免应用实例之间复用旧对象
+            # 删引用而不是置 None：退出后进来的请求立刻 AttributeError
             del app.state.resources

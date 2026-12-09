@@ -232,13 +232,13 @@ npm run dev
 前端开发服务器端口与后端联调代理：
 
 - 前端端口：`web/src/config/settings.ts` 中的 `VITE_SERVER_PORT`（默认 `7001`）。
-- 代理目标：环境变量 `VITE_APP_PROXY`（默认 `http://localhost:70001`）。
-- 后端端口：`conf/app_config.yaml` 的 `port`（默认 `7001`）。
+- 后端端口：`conf/app_config.yaml` 的 `port`（默认 `7002`）。
+- 代理目标：环境变量 `VITE_APP_PROXY`（默认 `http://localhost:7002`）。
 
-默认前后端端口相同，联调前请调整其中一个端口，并确保代理指向实际后端，例如在 `web/.env.local` 中写入：
+前后端端口已错开。如需连接其它后端地址，在 `web/.env.local` 中覆盖：
 
 ```dotenv
-VITE_APP_PROXY=http://localhost:7001
+VITE_APP_PROXY=http://localhost:7002
 ```
 
 ### 7. 启动后端
@@ -249,13 +249,13 @@ uv run main.py
 
 启动后会连接 `auth` / `meta` 两个库并自动创建缺失的表，同时构造 Embedding、Elasticsearch 与语义召回资源；数据库不可达会直接启动失败。启动后可访问：
 
-- API 文档：<http://localhost:7001/docs>
-- 用户列表：<http://localhost:7001/api/v1/users>
+- API 文档：<http://localhost:7002/docs>
+- 用户列表：<http://localhost:7002/api/v1/users>
 
 开发时可用热重载：
 
 ```bash
-uv run uvicorn main:app --host 0.0.0.0 --port 7001 --reload
+uv run uvicorn main:app --host 0.0.0.0 --port 7002 --reload
 ```
 
 > 预置用户与 Doris 查询凭据需要写入 `auth` 库；初始化脚本尚在完善，未写入数据时 `/api/v1/users` 返回空列表。
@@ -407,8 +407,8 @@ PostgreSQL 按职责分库：
 
 | 范围 | 命令 | 说明 |
 | --- | --- | --- |
-| 后端 | `uv run main.py` | 启动 HTTP 服务（默认 7001） |
-| 后端 | `uv run uvicorn main:app --reload --port 7001` | 开发模式热重载 |
+| 后端 | `uv run main.py` | 启动 HTTP 服务（默认 7002） |
+| 后端 | `uv run uvicorn main:app --reload --port 7002` | 开发模式热重载 |
 | 后端 | `uv run python -m scripts.import_metadata --full` | 全量导入元数据并重建 ES 索引 |
 | 后端 | `uv run python -m scripts.import_metadata --incremental` | 按水位增量同步字段取值 |
 | 后端 | `uv run ruff check .` | 代码检查 |

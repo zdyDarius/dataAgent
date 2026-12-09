@@ -10,7 +10,7 @@ from app.metadata.repositories.semantic_index import SemanticIndexRepo
 class MetricESRepo(SemanticIndexRepo[MetricInfo, str]):
     """指标全文与向量索引存储。"""
 
-    _index_name = "data-agents-metric"
+    _index_name = "data-agent-metric"
     _payload_type = MetricInfo
 
     @staticmethod

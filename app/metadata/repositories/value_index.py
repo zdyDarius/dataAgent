@@ -30,11 +30,11 @@ def _value_document_id(value_info: ValueInfo) -> str:
 
 class ValueESRepo:
     """字段取值索引存储。
-    专门维护 data-agents-value 取值索引，只做BM25文本检索，不带embedding向量，和SemanticIndexRepo分开。
+    专门维护 data-agent-value 取值索引，只做BM25文本检索，不带embedding向量，和SemanticIndexRepo分开。
     """
 
     # 固定ES索引名称
-    _index_name = "data-agents-value"
+    _index_name = "data-agent-value"
     # 索引mapping配置，ClassVar代表这是类级别静态变量，不属于实例
     _index_mappings: ClassVar[dict[str, Any]] = {
         "dynamic": False,   # 关闭动态映射，未知字段不会自动加入索引，防止mapping膨胀、脏字段

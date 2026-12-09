@@ -47,7 +47,7 @@ class IdentityService:
         """按用户绑定的角色读取查询身份。"""
         # 提示：先用 get_user_or_raise 拿用户（401 校验收在它里面）；
         #       角色没配查询身份抛 QueryPrincipalNotConfiguredError（500）
-        user = await self._repo.get_user_or_raise(user_id)
+        user = await self.get_user_or_raise(user_id)
         identity = await self._repo.get_query_identity(user.doris_role_name)
         if identity is None:
             # 服务端问题：角色没配查询身份 → 500，属于数据不完整
